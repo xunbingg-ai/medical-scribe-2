@@ -165,7 +165,111 @@ body {
 <div class="toast" id="toast"></div>
 
 <script>
-// Will be filled in Task 7 and Task 8
+let mediaRecorder = null;
+let audioChunks = [];
+let recording = false;
+let timerInterval = null;
+let startTime = 0;
+
+const recordBtn = document.getElementById('recordBtn');
+const recordHint = document.getElementById('recordHint');
+const timer = document.getElementById('timer');
+const statusText = document.getElementById('statusText');
+const loading = document.getElementById('loading');
+const loadingText = document.getElementById('loadingText');
+const resultDiv = document.getElementById('result');
+const sectionsDiv = document.getElementById('sections');
+const transBody = document.getElementById('transBody');
+const transToggle = document.getElementById('transToggle');
+const recordArea = document.getElementById('recordArea');
+const pwOverlay = document.getElementById('pwOverlay');
+const pwInput = document.getElementById('pwInput');
+const pwHint = document.getElementById('pwHint');
+
+async function toggleRecording() {
+  if (recording) {
+    stopRecording();
+  } else {
+    await startRecording();
+  }
+}
+
+async function startRecording() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    audioChunks = [];
+
+    let mimeType = 'audio/webm;codecs=opus';
+    if (!MediaRecorder.isTypeSupported(mimeType)) {
+      mimeType = 'audio/webm';
+    }
+    if (!MediaRecorder.isTypeSupported(mimeType)) {
+      mimeType = 'audio/mp4';
+    }
+
+    mediaRecorder = new MediaRecorder(stream, { mimeType });
+    mediaRecorder.ondataavailable = (e) => {
+      if (e.data.size > 0) audioChunks.push(e.data);
+    };
+    mediaRecorder.onstop = () => {
+      stream.getTracks().forEach(t => t.stop());
+      processAudio();
+    };
+
+    mediaRecorder.start(1000);
+    recording = true;
+    startTime = Date.now();
+
+    recordBtn.textContent = '⏹';
+    recordBtn.classList.add('stop');
+    recordHint.textContent = '点击停止录制';
+    statusText.textContent = '录制中...';
+    statusText.classList.add('recording');
+    timer.style.display = 'block';
+    updateTimer();
+
+    timerInterval = setInterval(updateTimer, 200);
+  } catch (err) {
+    if (err.name === 'NotAllowedError') {
+      alert('请允许麦克风权限后重试。\n\n操作步骤：浏览器设置 → 网站设置 → 麦克风 → 允许');
+    } else {
+      alert('录音功能不可用，请使用 Chrome 或 Edge 浏览器打开');
+    }
+  }
+}
+
+function stopRecording() {
+  if (!mediaRecorder || mediaRecorder.state === 'inactive') return;
+
+  mediaRecorder.stop();
+  recording = false;
+  clearInterval(timerInterval);
+
+  recordBtn.textContent = '⏺';
+  recordBtn.classList.remove('stop');
+  recordHint.textContent = '点击开始录制问诊对话';
+  statusText.textContent = '处理中...';
+  statusText.classList.remove('recording');
+  timer.style.display = 'none';
+
+  loading.classList.add('active');
+  loadingText.textContent = '转录中...';
+  recordArea.style.display = 'none';
+}
+
+function updateTimer() {
+  const elapsed = Math.floor((Date.now() - startTime) / 1000);
+  const mins = String(Math.floor(elapsed / 60)).padStart(2, '0');
+  const secs = String(elapsed % 60).padStart(2, '0');
+  timer.textContent = `${mins}:${secs}`;
+
+  if (elapsed > 480) {
+    timer.classList.add('warning');
+  }
+  if (elapsed > 600) {
+    timer.classList.add('danger');
+  }
+}
 </script>
 
 </body>
