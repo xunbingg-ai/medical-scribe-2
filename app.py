@@ -45,18 +45,24 @@ def _upload_to_cos(audio_data: bytes) -> str:
     filename = f"{uuid.uuid4().hex}.webm"
     key = f"{COS_FOLDER}{filename}"
 
-    client.put_object(
-        Bucket=COS_BUCKET,
-        Body=audio_data,
-        Key=key,
-    )
+    try:
+        client.put_object(
+            Bucket=COS_BUCKET,
+            Body=audio_data,
+            Key=key,
+        )
 
-    url = client.get_presigned_url(
-        Method="GET",
-        Bucket=COS_BUCKET,
-        Key=key,
-        Expired=3600,
-    )
+        url = client.get_presigned_url(
+            Method="GET",
+            Bucket=COS_BUCKET,
+            Key=key,
+            Expired=3600,
+        )
+    except TencentCloudSDKException as e:
+        logger.error(f"COS upload failed: {e}")
+        raise HTTPException(status_code=502, detail=f"音频上传到 COS 失败: {e.message}")
+
+    # TODO: 配置 COS 存储桶生命周期策略，自动清理过期音频文件，防止存储成本持续增长
     return url
 
 
@@ -74,7 +80,11 @@ def _create_asr_task(client, engine_model="16k_zh", channel_num=1,
     else:
         req.Url = url
 
-    resp = client.CreateRecTask(req)
+    try:
+        resp = client.CreateRecTask(req)
+    except TencentCloudSDKException as e:
+        logger.error(f"Tencent ASR create task failed: {e}")
+        raise HTTPException(status_code=502, detail=f"创建转录任务失败: {e.message}")
     return resp.Data.TaskId
 
 
@@ -82,8 +92,6 @@ def _poll_asr_result(client, task_id: str, timeout: int = 120) -> str:
     """轮询 ASR 任务结果，返回转录文本。"""
     max_retries = timeout // 2
     for i in range(max_retries):
-        time.sleep(2)
-
         status_req = models.DescribeTaskStatusRequest()
         status_req.TaskId = task_id
 
@@ -104,6 +112,8 @@ def _poll_asr_result(client, task_id: str, timeout: int = 120) -> str:
             err_msg = getattr(status_resp.Data, "ErrorMsg", "未知错误")
             logger.error(f"ASR task failed: {err_msg}")
             raise HTTPException(status_code=422, detail=f"语音识别失败: {err_msg}")
+
+        time.sleep(2)
 
     raise HTTPException(status_code=504, detail="转录超时，请重试")
 
