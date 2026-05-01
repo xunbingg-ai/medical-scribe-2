@@ -224,7 +224,18 @@ app = FastAPI(title="Medical Scribe")
 
 @app.get("/api/health")
 async def health():
-    return {"status": "ok"}
+    return {
+        "status": "ok",
+        "password_required": bool(ACCESS_PASSWORD),
+    }
+
+
+@app.post("/api/verify-password")
+async def verify_password(data: dict):
+    pwd = data.get("password", "")
+    if ACCESS_PASSWORD and pwd == ACCESS_PASSWORD:
+        return {"valid": True}
+    return {"valid": False}
 
 
 @app.post("/api/process")

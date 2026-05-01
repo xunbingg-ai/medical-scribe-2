@@ -165,6 +165,31 @@ body {
 <div class="toast" id="toast"></div>
 
 <script>
+// Check if password is required
+fetch('/api/health')
+  .then(r => r.json())
+  .then(data => {
+    if (data.password_required) {
+      document.getElementById('pwOverlay').classList.remove('hidden');
+    }
+  });
+
+function checkPassword() {
+  fetch('/api/verify-password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password: pwInput.value }),
+  })
+    .then(r => r.json())
+    .then(data => {
+      if (data.valid) {
+        pwOverlay.classList.add('hidden');
+      } else {
+        pwHint.style.display = 'block';
+      }
+    });
+}
+
 let mediaRecorder = null;
 let audioChunks = [];
 let recording = false;
