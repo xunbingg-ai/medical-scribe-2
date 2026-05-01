@@ -1,13 +1,11 @@
 import os
 import base64
-import tempfile
 import time
 import json
 from pathlib import Path
 
 from fastapi import FastAPI, File, UploadFile, HTTPException
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
 from dotenv import load_dotenv
 import logging
 import uuid

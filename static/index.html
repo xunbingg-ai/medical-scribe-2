@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>病历转录助手</title>
 <style>
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -175,6 +175,7 @@ fetch('/api/health')
   });
 
 function checkPassword() {
+  pwHint.style.display = 'none';
   fetch('/api/verify-password', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -183,6 +184,7 @@ function checkPassword() {
     .then(r => r.json())
     .then(data => {
       if (data.valid) {
+        pwInput.value = '';
         pwOverlay.classList.add('hidden');
       } else {
         pwHint.style.display = 'block';
