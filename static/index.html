@@ -270,6 +270,119 @@ function updateTimer() {
     timer.classList.add('danger');
   }
 }
+
+async function processAudio() {
+  const blob = new Blob(audioChunks, { type: mediaRecorder.mimeType });
+  const formData = new FormData();
+  formData.append('file', blob, 'recording.webm');
+
+  try {
+    loadingText.textContent = '转录中...';
+    const resp = await fetch('/api/process', { method: 'POST', body: formData });
+
+    if (!resp.ok) {
+      const err = await resp.json();
+      throw new Error(err.detail || '处理失败');
+    }
+
+    const data = await resp.json();
+    loadingText.textContent = '整理病历中...';
+
+    await new Promise(r => setTimeout(r, 300));
+
+    showResult(data);
+  } catch (err) {
+    loading.classList.remove('active');
+    recordArea.style.display = '';
+    statusText.textContent = '准备就绪';
+    alert('处理失败：' + err.message + '\n\n请重试');
+  }
+}
+
+function showResult(data) {
+  loading.classList.remove('active');
+  resultDiv.classList.add('active');
+  statusText.textContent = '就绪';
+
+  sectionsDiv.innerHTML = '';
+
+  if (data.record) {
+    const order = ['主诉','现病史','既往史','系统回顾','个人史','家族史','药物及过敏史','手术史','月经及生育史'];
+    for (const key of order) {
+      const val = data.record[key] || '未提及';
+      const section = document.createElement('div');
+      section.className = 'section';
+      section.innerHTML = `<div class="section-label">${key}</div><div class="section-content">${escapeHtml(val)}</div>`;
+      sectionsDiv.appendChild(section);
+    }
+  }
+
+  if (data.format_error) {
+    const errDiv = document.createElement('div');
+    errDiv.style.cssText = 'background:#fff3e0;padding:12px;border-radius:8px;margin-bottom:12px;font-size:14px;color:#e65100;';
+    errDiv.textContent = data.format_error;
+    sectionsDiv.insertBefore(errDiv, sectionsDiv.firstChild);
+  }
+
+  transBody.textContent = data.transcription;
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function copyRecord() {
+  const labels = document.querySelectorAll('.section-label');
+  const contents = document.querySelectorAll('.section-content');
+  let text = '';
+  for (let i = 0; i < labels.length; i++) {
+    text += `【${labels[i].textContent}】\n${contents[i].textContent}\n\n`;
+  }
+
+  navigator.clipboard.writeText(text.trim()).then(() => {
+    showToast('已复制到剪贴板');
+  }).catch(() => {
+    const ta = document.createElement('textarea');
+    ta.value = text.trim();
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+    showToast('已复制到剪贴板');
+  });
+}
+
+function toggleTranscription() {
+  transBody.classList.toggle('open');
+  transToggle.textContent = transBody.classList.contains('open')
+    ? '隐藏原始转录 ▴'
+    : '查看原始转录 ▾';
+}
+
+function resetAll() {
+  resultDiv.classList.remove('active');
+  recordArea.style.display = '';
+  audioChunks = [];
+  sectionsDiv.innerHTML = '';
+  transBody.textContent = '';
+  transBody.classList.remove('open');
+  transToggle.textContent = '查看原始转录 ▾';
+  statusText.textContent = '准备就绪';
+  timer.textContent = '00:00';
+  timer.classList.remove('warning', 'danger');
+}
+
+function showToast(msg) {
+  const toast = document.getElementById('toast');
+  toast.textContent = msg;
+  toast.classList.add('show');
+  setTimeout(() => toast.classList.remove('show'), 2000);
+}
+
+function escapeHtml(str) {
+  const div = document.createElement('div');
+  div.textContent = str;
+  return div.innerHTML;
+}
 </script>
 
 </body>
