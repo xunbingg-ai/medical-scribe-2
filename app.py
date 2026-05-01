@@ -9,6 +9,13 @@ from fastapi import FastAPI, File, UploadFile, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from dotenv import load_dotenv
+import logging
+import uuid
+
+from tencentcloud.common import credential
+from tencentcloud.common.exception.tencent_cloud_sdk_exception import TencentCloudSDKException
+from tencentcloud.asr.v20190614 import asr_client, models
+from qcloud_cos import CosConfig, CosS3Client
 
 load_dotenv()
 
@@ -20,6 +27,115 @@ COS_FOLDER = os.getenv("COS_FOLDER", "audio/")
 DEEPSEEK_KEY = os.getenv("DEEPSEEK_API_KEY")
 DEEPSEEK_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-chat")
 ACCESS_PASSWORD = os.getenv("ACCESS_PASSWORD", "")
+
+logger = logging.getLogger(__name__)
+
+
+def _upload_to_cos(audio_data: bytes) -> str:
+    """
+    上传音频到腾讯云 COS，返回预签名 URL（有效期 1 小时）。
+    ASR API 通过 URL 拉取音频文件进行识别。
+    """
+    config = CosConfig(
+        Region=COS_REGION,
+        SecretId=SECRET_ID,
+        SecretKey=SECRET_KEY,
+    )
+    client = CosS3Client(config)
+    filename = f"{uuid.uuid4().hex}.webm"
+    key = f"{COS_FOLDER}{filename}"
+
+    client.put_object(
+        Bucket=COS_BUCKET,
+        Body=audio_data,
+        Key=key,
+    )
+
+    url = client.get_presigned_url(
+        Method="GET",
+        Bucket=COS_BUCKET,
+        Key=key,
+        Expired=3600,
+    )
+    return url
+
+
+def _create_asr_task(client, engine_model="16k_zh", channel_num=1,
+                     source_type=1, data=None, url=None, data_len=0):
+    """创建 ASR 录音文件识别任务，返回 task_id。"""
+    req = models.CreateRecTaskRequest()
+    req.EngineModelType = engine_model
+    req.ChannelNum = channel_num
+    req.ResTextFormat = 0
+    req.SourceType = source_type
+    if source_type == 1:
+        req.Data = data
+        req.DataLen = data_len
+    else:
+        req.Url = url
+
+    resp = client.CreateRecTask(req)
+    return resp.Data.TaskId
+
+
+def _poll_asr_result(client, task_id: str, timeout: int = 120) -> str:
+    """轮询 ASR 任务结果，返回转录文本。"""
+    max_retries = timeout // 2
+    for i in range(max_retries):
+        time.sleep(2)
+
+        status_req = models.DescribeTaskStatusRequest()
+        status_req.TaskId = task_id
+
+        try:
+            status_resp = client.DescribeTaskStatus(status_req)
+        except TencentCloudSDKException as e:
+            logger.error(f"Tencent ASR poll failed: {e}")
+            raise HTTPException(status_code=502, detail=f"转录结果查询失败: {e.message}")
+
+        status = status_resp.Data.Status
+
+        if status == 2:  # 成功
+            result = status_resp.Data.Result
+            if not result or result.strip() == "":
+                raise HTTPException(status_code=422, detail="未识别到语音内容，请重新录制")
+            return result
+        elif status == 3:  # 失败
+            err_msg = getattr(status_resp.Data, "ErrorMsg", "未知错误")
+            logger.error(f"ASR task failed: {err_msg}")
+            raise HTTPException(status_code=422, detail=f"语音识别失败: {err_msg}")
+
+    raise HTTPException(status_code=504, detail="转录超时，请重试")
+
+
+def transcribe_audio(audio_data: bytes) -> str:
+    """
+    将音频数据通过腾讯云 ASR 录音文件识别转为文字。
+    优先使用 base64 直传（快速），音频过大时降级走 COS URL。
+    """
+    cred = credential.Credential(SECRET_ID, SECRET_KEY)
+    client = asr_client.AsrClient(cred, "ap-guangzhou")
+
+    audio_b64 = base64.b64encode(audio_data).decode("utf-8")
+
+    if len(audio_b64) <= 5 * 1024 * 1024:
+        # 快速路径：直接 base64 提交
+        task_id = _create_asr_task(
+            client, source_type=1, data=audio_b64, data_len=len(audio_data)
+        )
+    else:
+        # 降级路径：上传 COS，用 URL 提交（支持更长录音）
+        logger.info(f"Audio base64 size {len(audio_b64) / 1024 / 1024:.1f}MB exceeds 5MB, falling back to COS")
+        if not COS_BUCKET:
+            raise HTTPException(
+                status_code=413,
+                detail="音频文件过大，请将录音控制在10分钟以内，或配置 COS 存储桶以支持更长录音"
+            )
+        cos_url = _upload_to_cos(audio_data)
+        task_id = _create_asr_task(client, source_type=0, url=cos_url)
+
+    return _poll_asr_result(client, task_id)
+
 
 app = FastAPI(title="Medical Scribe")
 
