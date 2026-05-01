@@ -174,9 +174,14 @@ def format_medical_record(transcription: str) -> dict:
     调用 DeepSeek V4 Flash 将转录文本整理为结构化病历。
     返回: 包含9个模块的字典
     """
+    if len(transcription) > 15000:
+        raise HTTPException(status_code=400, detail="转录文本过长，请缩短录音后重试")
+
     client = OpenAI(
         api_key=DEEPSEEK_KEY,
         base_url="https://api.deepseek.com/v1",
+        timeout=30.0,
+        max_retries=0,
     )
 
     try:
@@ -195,6 +200,9 @@ def format_medical_record(transcription: str) -> dict:
         raise HTTPException(status_code=502, detail="病历整理服务暂时不可用")
 
     content = response.choices[0].message.content
+
+    if not content or content.strip() == "":
+        raise HTTPException(status_code=502, detail="病历整理结果为空白")
 
     try:
         record = json.loads(content)
