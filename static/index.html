@@ -257,10 +257,15 @@ async function startRecording() {
 
     timerInterval = setInterval(updateTimer, 200);
   } catch (err) {
+    const errDetail = err.name + ': ' + err.message;
     if (err.name === 'NotAllowedError') {
       alert('请允许麦克风权限后重试。\n\n操作步骤：浏览器设置 → 网站设置 → 麦克风 → 允许');
+    } else if (err.name === 'NotFoundError') {
+      alert('未检测到麦克风设备。\n\n请确认手机已授予浏览器麦克风权限。\n\n错误详情: ' + errDetail);
+    } else if (err.name === 'SecurityError' || err.name === 'TypeError') {
+      alert('当前页面使用HTTP协议，无法使用录音功能。\n\n错误详情: ' + errDetail);
     } else {
-      alert('录音功能不可用，请使用 Chrome 或 Edge 浏览器打开');
+      alert('录音启动失败\n\n错误: ' + errDetail);
     }
   }
 }
