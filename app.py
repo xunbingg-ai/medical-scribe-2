@@ -16,6 +16,7 @@ from tencentcloud.common import credential
 from tencentcloud.common.exception.tencent_cloud_sdk_exception import TencentCloudSDKException
 from tencentcloud.asr.v20190614 import asr_client, models
 from qcloud_cos import CosConfig, CosS3Client
+from openai import OpenAI
 
 load_dotenv()
 
@@ -145,6 +146,69 @@ def transcribe_audio(audio_data: bytes) -> str:
         task_id = _create_asr_task(client, source_type=0, url=cos_url)
 
     return _poll_asr_result(client, task_id)
+
+
+SYSTEM_PROMPT = """你是一位专业的医疗文书助手。请根据以下问诊对话转录，整理成一份结构化的病历草案。
+
+要求：
+1. 严格按以下9个模块输出，缺失的模块标注"无"或"未提及"
+2. 使用专业、简洁的医学术语
+3. 不要编造或臆测任何信息，仅基于转录内容
+4. 输出格式为 JSON，key 用中文
+
+{
+  "主诉": "患者主要不适及持续时间",
+  "现病史": "按以下要素整理：部位、起病情况、症状特点、放射位置（疼痛时）、症状演变、伴随症状、加重缓解因素、严重程度、诊疗经过、大小便及一般情况",
+  "既往史": "既往疾病史、慢性病史",
+  "系统回顾": "各系统相关症状回顾",
+  "个人史": "生活习惯、职业、烟酒史等",
+  "家族史": "家族遗传病史、类似疾病",
+  "药物及过敏史": "长期用药、过敏药物及表现",
+  "手术史": "既往手术及时间",
+  "月经及生育史": "女性患者月经婚育情况，男性患者标注不适用"
+}"""
+
+
+def format_medical_record(transcription: str) -> dict:
+    """
+    调用 DeepSeek V4 Flash 将转录文本整理为结构化病历。
+    返回: 包含9个模块的字典
+    """
+    client = OpenAI(
+        api_key=DEEPSEEK_KEY,
+        base_url="https://api.deepseek.com/v1",
+    )
+
+    try:
+        response = client.chat.completions.create(
+            model=DEEPSEEK_MODEL,
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": transcription},
+            ],
+            response_format={"type": "json_object"},
+            max_tokens=4096,
+            temperature=0.3,
+        )
+    except Exception as e:
+        logger.error(f"DeepSeek API call failed: {e}")
+        raise HTTPException(status_code=502, detail="病历整理服务暂时不可用")
+
+    content = response.choices[0].message.content
+
+    try:
+        record = json.loads(content)
+    except json.JSONDecodeError:
+        logger.error(f"DeepSeek returned invalid JSON: {content}")
+        raise HTTPException(status_code=502, detail="病历整理结果格式异常")
+
+    # Ensure all 9 fields exist
+    fields = ["主诉", "现病史", "既往史", "系统回顾", "个人史", "家族史", "药物及过敏史", "手术史", "月经及生育史"]
+    for f in fields:
+        if f not in record:
+            record[f] = "未提及"
+
+    return record
 
 
 app = FastAPI(title="Medical Scribe")
