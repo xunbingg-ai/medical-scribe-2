@@ -1,0 +1,7 @@
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+python-multipart==0.0.19
+tencentcloud-sdk-python==3.0.1293
+cos-python-sdk-v5==1.9.38
+openai==1.61.0
+python-dotenv==1.0.1
