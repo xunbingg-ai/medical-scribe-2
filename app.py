@@ -238,13 +238,13 @@ def process_audio(file: UploadFile = File(...)):
     if not file.content_type or not file.content_type.startswith("audio/"):
         raise HTTPException(status_code=400, detail="请上传音频文件")
 
+    if file.size and file.size > 50 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="音频文件过大（限制50MB）")
+
     audio_data = file.file.read()
 
     if len(audio_data) < 1024:
         raise HTTPException(status_code=400, detail="音频文件过短，请重新录制")
-
-    if len(audio_data) > 50 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="音频文件过大（限制50MB）")
 
     # Step 1: 转录
     transcription = transcribe_audio(audio_data)
@@ -257,14 +257,15 @@ def process_audio(file: UploadFile = File(...)):
             "transcription": transcription,
             "record": record,
         }
-    except HTTPException:
-        # DeepSeek 失败，仍然返回转录文本
-        return {
-            "success": True,
-            "transcription": transcription,
-            "record": None,
-            "format_error": "病历整理失败，以下为原始转录文本",
-        }
+    except HTTPException as e:
+        if e.status_code == 502:
+            return {
+                "success": True,
+                "transcription": transcription,
+                "record": None,
+                "format_error": "病历整理失败，以下为原始转录文本",
+            }
+        raise
 
 
 # Static files served last so API routes take priority
